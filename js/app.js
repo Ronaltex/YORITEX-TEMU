@@ -1,16 +1,17 @@
-import { setupVisualProducts } from './visual-products.js?v=20261028-productos';
+import { arrivalSummary } from './arrivals.js?v=20261204-llegadas';
+import { setupVisualProducts } from './visual-products.js?v=20261204-llegadas';
 import { moneyRound, freightPolicy, freightCharge, interestCharge, pricingFor, minimumText } from './pricing.js';
-import { quantityState, validatePending, pendingEditor, readPending, bindPendingEditors } from './quantities.js?v=20261028-productos';
+import { quantityState, validatePending, pendingEditor, readPending, bindPendingEditors } from './quantities.js?v=20261204-llegadas';
 import { financialSummary, pendingNotices } from './dashboard.js';
 import { captureRows as getCaptureRows } from './invoice-layout.js';
-import { setupManagement } from './management.js?v=20261028-productos';
+import { setupManagement } from './management.js?v=20261204-llegadas';
 import {
   isConfigured, getSession, onAuthChange, signIn, signOut, sendPasswordReset, updatePassword,
   ensureSettings, updateSettings, listClosures, createClosure, createClient,
   addPayment, createPurchase, createVisualPurchase, registerArrival, addWeight, setClientClosed,
   loadClosure, signedCaptureUrls, subscribeToChanges, confirmPrice
-} from './database.js?v=20261028-productos';
-import { generateInvoiceBlob, downloadBlob, copyImage, shareImage } from './comprobante.js?v=20261028-productos';
+} from './database.js?v=20261204-llegadas';
+import { generateInvoiceBlob, downloadBlob, copyImage, shareImage } from './comprobante.js?v=20261204-llegadas';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
@@ -123,8 +124,10 @@ function partLabel(part) {
 
 function clientAction(finance) {
   const id=finance.client.id;
+  const arrivals=arrivalSummary(finance.client,state.data.parts);
   let html='<button data-action="visual" data-client="'+id+'">'+(finance.quantity.known&&finance.quantity.remaining>0?'Pendiente de comprar: '+finance.quantity.remaining+' · Ver / descontar':'Productos · Corregir / no llegó')+'</button><button data-action="payment" data-client="'+id+'">Registrar pago</button><button data-action="weight" data-client="'+id+'">'+(finance.totalWeight?'Registrar otra entrega':'Registrar libras')+'</button>';
-  if(finance.unresolved.length) html+='<button class="main-action" data-action="arrival" data-client="'+id+'">Registrar llegada</button>';
+  html+='<button data-action="arrival-products" data-client="'+id+'">Llegadas · '+arrivals.received+' recibidos · '+arrivals.awaiting+' por llegar</button>';
+  if(finance.unresolved.length && !finance.client.visual_products?.length) html+='<button class="main-action" data-action="arrival" data-client="'+id+'">Registrar llegada</button>';
   if(finance.client.is_closed)html+='<button data-action="reopen-client" data-client="'+id+'">Reabrir</button>';
   else if(finance.totalWeight && finance.due<=.009 && !finance.unresolved.length && !(finance.quantity.known&&finance.quantity.remaining>0) && finance.pricing.confirmed && !finance.pricing.review) html+='<button data-action="close-client" data-client="'+id+'">Finalizar cliente</button>';
   return html;
@@ -477,6 +480,7 @@ $('#purchaseForm').addEventListener('submit',async event=>{
 });
 
 function openArrival(clientId, preferredPartId) {
+  if(getClient(clientId)?.visual_products?.length)return visual.open(clientId,'arrival').catch(e=>toast(e.message));
   const client = getClient(clientId);
   const finance = clientFinance(client);
   const unresolved = finance.parts.filter(part => ['pending','in_transit'].includes(part.status));
@@ -525,17 +529,25 @@ function openWeight(clientId) {
   $('#weightTitle').textContent = `Pedido de ${client.name}`;
   $('#weightForm').reset();
   $('#weightAmount').value = '0.90';
-  $('#pendingPartsWarning').hidden = !finance.unresolved.length;
-  $('#deliveryType').value = finance.unresolved.length ? 'partial' : 'final';
+  updateWeightPending();
   updateWeightPreview();
   showDialog('#weightDialog');
 }
+function weightPending(finance){const a=arrivalSummary(finance.client,state.data.parts);return finance.unresolved.length>0||a.awaiting>0||a.unknown||!finance.quantity.known||finance.quantity.remaining>0;}
+function updateWeightPending(){
+ const client=getClient(state.activeClient.id);if(!client)return;state.activeClient=client;
+ const finance=clientFinance(client),a=arrivalSummary(client,state.data.parts),pending=weightPending(finance);
+ $('#pendingPartsWarning').hidden=!pending;$('#weightMissingSummary').textContent='Recibidos: '+a.received+' · Por llegar: '+a.awaiting+' · Sin comprar: '+(finance.quantity.remaining??'cantidad por completar');
+ $('#deliveryType').value=pending?'partial':'final';
+}
+$('#weightResolve').addEventListener('click',()=>visual.open(state.activeClient.id,'arrival').catch(e=>toast(e.message)));
+document.addEventListener('visual-saved',()=>{if($('#weightDialog').open){updateWeightPending();updateWeightPreview();}});
 $('#weightAmount').addEventListener('input', updateWeightPreview);
 
 $('#weightForm').addEventListener('submit', async event => {
   event.preventDefault();
   const finance = clientFinance(state.activeClient);
-  if (finance.unresolved.length && !$('#pendingReason').value) return toast('Indica qué ocurre con la parte pendiente.');
+  if(weightPending(finance)&&(!$('#pendingReason').value||$('#deliveryType').value==='final'))return toast('Resuelve lo que falta o registra entrega parcial indicando el motivo. No se descuenta nada automáticamente.');
   try {
     await run(() => addWeight(state.activeClient.id, {
       weight_lbs: number($('#weightAmount').value),
@@ -704,6 +716,7 @@ $('#closureWorkspace').addEventListener('click', async event => {
     openPurchaseDialog();
     if(client) await visual.open(client,'purchase').catch(e=>toast(e.message));
   }
+  if (action === 'arrival-products') await visual.open(client,'arrival').catch(e=>toast(e.message));
   if (action === 'visual') await visual.open(client).catch(e=>toast(e.message));
   if (action === 'price') openPricing(client);
   if (action === 'payment') openPayment(client);
