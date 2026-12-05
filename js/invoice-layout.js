@@ -19,8 +19,8 @@ function pack(images,sizes,area) {
   for(const group of groups){let x=area.x;const height=group.height*scale;for(const ratio of group.row){const width=height*ratio;boxes.push({x,y,width,height});x+=width+gap;}usedWidth=Math.max(usedWidth,x-area.x-gap);y+=height+gap;}
   return {boxes,usedWidth,areaHeight:y-area.y-(groups.length?gap:0)};
 }
-export function captureLayout(images,hasIncident=false,extraRows=0) {
-  const reserve=Math.max(0,Math.min(2,extraRows))*55;
+export function captureLayout(images,hasIncident=false,extraRows=0,noteReserve=0) {
+  const reserve=Math.max(0,Math.min(2,extraRows))*55+noteReserve;
   const ratios=images.map(aspect);
   // Only predominantly narrow phone captures use the side-by-side composition.
   const vertical=images.length>0&&images.length!==3&&ratios.filter(r=>r<=.60).length/images.length>=.75&&ratios.every(r=>r<1);

@@ -23,3 +23,5 @@ export function minimumText(snapshot) {
   const amount=new Intl.NumberFormat('es-EC',{style:'currency',currency:'USD'}).format(snapshot.minimum_charge);
   return snapshot.minimum_weight ? 'Cobro mínimo: '+Number(snapshot.minimum_weight).toLocaleString('es-EC',{maximumFractionDigits:2})+' lb · '+amount : 'Cobro mínimo por libras: '+amount;
 }
+
+export function maximumText(snapshot){return snapshot?.show_maximum?'Cobro máximo por libras: '+new Intl.NumberFormat('es-EC',{style:'currency',currency:'USD'}).format(snapshot.maximum_charge):'';}

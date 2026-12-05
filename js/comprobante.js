@@ -1,5 +1,5 @@
-import { captureLayout, invoiceResolution } from './invoice-layout.js';
-import { drawProductMarks } from './product-marks.js?v=20261028-productos';
+import { captureLayout, invoiceResolution } from './invoice-layout.js?v=20261205-control';
+import { drawProductMarks } from './product-marks.js?v=20261205-control';
 const money = value => new Intl.NumberFormat('es-EC', { style:'currency', currency:'USD' }).format(Number(value) || 0);
 function loadImage(src) {
   return new Promise((resolve,reject)=> {
@@ -36,8 +36,9 @@ export async function generateInvoiceBlob(detail) {
   ]);
   if(results.some(result=>result.status!=='fulfilled')) throw new Error('No se cargaron todas las capturas. Actualiza el detalle antes de exportar.');
   const images=results.map(result=>result.value);
-  const extraText=[detail.minimumNote,detail.incidentText].filter(Boolean).join('\n');
-  const layout=captureLayout(images,Boolean(extraText),(Number(detail.interest)>0?1:0)+(Number(detail.visualDiscount)>0?1:0));
+  const extraText=[...(detail.paymentLines?.length?['PAGOS REGISTRADOS',...detail.paymentLines]:[]),detail.minimumNote,detail.incidentText].filter(Boolean).join('\n');
+  const probe=captureLayout(images,Boolean(extraText),0);const noteReserve=Math.min(300,Math.max(0,noteLines(document.createElement("canvas").getContext("2d"),extraText,probe.summary.width,17).length*20-65));
+  const layout=captureLayout(images,Boolean(extraText),(Number(detail.interest)>0?1:0)+(Number(detail.visualDiscount)>0?1:0),noteReserve);
   const resolution=invoiceResolution(images.length);
   const canvas=document.createElement('canvas');
   canvas.width=resolution.width;canvas.height=resolution.height;

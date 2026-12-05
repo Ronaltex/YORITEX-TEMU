@@ -1,23 +1,25 @@
-import { arrivalSummary } from './arrivals.js?v=20261204-llegadas';
-import { setupVisualProducts } from './visual-products.js?v=20261204-llegadas';
-import { moneyRound, freightPolicy, freightCharge, interestCharge, pricingFor, minimumText } from './pricing.js';
-import { quantityState, validatePending, pendingEditor, readPending, bindPendingEditors } from './quantities.js?v=20261204-llegadas';
-import { financialSummary, pendingNotices } from './dashboard.js';
-import { captureRows as getCaptureRows } from './invoice-layout.js';
-import { setupManagement } from './management.js?v=20261204-llegadas';
+import {localDay,paymentDay,methodText,normalize,deliverySummary,matchesFilter,paymentTotals} from './operations.js?v=20261205-control';
+import {setupTools} from './tools.js?v=20261205-control';
+import { arrivalSummary } from './arrivals.js?v=20261205-control';
+import { setupVisualProducts } from './visual-products.js?v=20261205-control';
+import { moneyRound, freightPolicy, freightCharge, interestCharge, pricingFor, minimumText, maximumText } from './pricing.js?v=20261205-control';
+import { quantityState, validatePending, pendingEditor, readPending, bindPendingEditors } from './quantities.js?v=20261205-control';
+import { financialSummary, pendingNotices } from './dashboard.js?v=20261205-control';
+import { captureRows as getCaptureRows } from './invoice-layout.js?v=20261205-control';
+import { setupManagement } from './management.js?v=20261205-control';
 import {
   isConfigured, getSession, onAuthChange, signIn, signOut, sendPasswordReset, updatePassword,
   ensureSettings, updateSettings, listClosures, createClosure, createClient,
   addPayment, createPurchase, createVisualPurchase, registerArrival, addWeight, setClientClosed,
-  loadClosure, signedCaptureUrls, subscribeToChanges, confirmPrice
-} from './database.js?v=20261204-llegadas';
-import { generateInvoiceBlob, downloadBlob, copyImage, shareImage } from './comprobante.js?v=20261204-llegadas';
+  loadClosure, signedCaptureUrls, subscribeToChanges, confirmPrice, listClientDirectory
+} from './database.js?v=20261205-control';
+import { generateInvoiceBlob, downloadBlob, copyImage, shareImage } from './comprobante.js?v=20261205-control';
 
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
 const money = value => new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' }).format(Number(value) || 0);
 const number = value => Number(value) || 0;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDay();
 const dateLabel = value => new Intl.DateTimeFormat('es-EC', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${value}T12:00:00`));
 const shortDate = value => new Intl.DateTimeFormat('es-EC', { day: '2-digit', month: 'short' }).format(new Date(`${value}T12:00:00`));
 const escapeHTML = value => String(value ?? '').replace(/[&<>'"]/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' }[char]));
@@ -39,8 +41,9 @@ const state = {
 bindPendingEditors();
 const visual = setupVisualProducts({state,refresh:()=>refreshClosures(state.selectedClosureId),toast});
 document.addEventListener('visual-manage',event=>visual.open(event.detail.clientId).catch(e=>toast(e.message)));
-const management = setupManagement({ state, refresh: () => refreshClosures(state.selectedClosureId), toast, escapeHTML, money, quantitiesChanged: () => { if ($('#purchaseDialog').open) { openPurchaseDialog(true); toast('Cantidades actualizadas. Vuelve a seleccionar las personas de esta compra.'); } } });
+const management = setupManagement({ state, refresh: () => refreshClosures(state.selectedClosureId), toast, escapeHTML, money, backupClosure:id=>tools.backup(id), quantitiesChanged: () => { if ($('#purchaseDialog').open) { openPurchaseDialog(true); toast('Cantidades actualizadas. Vuelve a seleccionar las personas de esta compra.'); } } });
 
+const tools=setupTools({state,refresh:refreshClosures,renderClients,clientFinance,money,toast,escapeHTML,loadClosure,signedCaptureUrls,listClientDirectory,downloadBlob,selectTab});
 function toast(message) {
   const element = $('#toast');
   element.textContent = message;
@@ -126,10 +129,11 @@ function clientAction(finance) {
   const id=finance.client.id;
   const arrivals=arrivalSummary(finance.client,state.data.parts);
   let html='<button data-action="visual" data-client="'+id+'">'+(finance.quantity.known&&finance.quantity.remaining>0?'Pendiente de comprar: '+finance.quantity.remaining+' · Ver / descontar':'Productos · Corregir / no llegó')+'</button><button data-action="payment" data-client="'+id+'">Registrar pago</button><button data-action="weight" data-client="'+id+'">'+(finance.totalWeight?'Registrar otra entrega':'Registrar libras')+'</button>';
+  html+='<button data-action="delivery-products" data-client="'+id+'">Entregar al cliente</button><button data-action="collect" data-client="'+id+'">Preparar cobro</button>';
   html+='<button data-action="arrival-products" data-client="'+id+'">Llegadas · '+arrivals.received+' recibidos · '+arrivals.awaiting+' por llegar</button>';
   if(finance.unresolved.length && !finance.client.visual_products?.length) html+='<button class="main-action" data-action="arrival" data-client="'+id+'">Registrar llegada</button>';
   if(finance.client.is_closed)html+='<button data-action="reopen-client" data-client="'+id+'">Reabrir</button>';
-  else if(finance.totalWeight && finance.due<=.009 && !finance.unresolved.length && !(finance.quantity.known&&finance.quantity.remaining>0) && finance.pricing.confirmed && !finance.pricing.review) html+='<button data-action="close-client" data-client="'+id+'">Finalizar cliente</button>';
+  else if(finance.totalWeight && finance.due<=.009 && !finance.unresolved.length && !(finance.quantity.known&&finance.quantity.remaining>0) && finance.pricing.confirmed && !finance.pricing.review && deliverySummary(finance.client,state.data.parts).pending===0) html+='<button data-action="close-client" data-client="'+id+'">Finalizar cliente</button>';
   return html;
 }
 
@@ -152,7 +156,7 @@ function renderClients() {
   const rows = state.data.clients.map(client => ({ finance: clientFinance(client) }));
   const filtered = rows.filter(({ finance }) => {
     const status = statusFor(finance);
-    return state.filter === 'all' || status.key === state.filter;
+    return matchesFilter(finance,state.filter,state.data.parts);
   });
   $('#emptyClients').hidden = state.data.clients.length > 0;
   container.innerHTML = filtered.map(({ finance }) => {
@@ -161,7 +165,7 @@ function renderClients() {
       ? `<strong class="credit">A favor ${money(finance.credit)}</strong>`
       : `<strong class="${finance.due > 0 ? 'due' : ''}">${money(finance.due)}</strong>`;
     const parts = finance.parts.map((part, index) => `<div class="part-chip"><strong>Parte ${index + 1} · ${part.purchased_quantity == null ? "Cantidad por completar" : part.purchased_quantity + " unidad(es)"}</strong><span>${partLabel(part)}${part.missing_note ? ` · ${escapeHTML(part.missing_note)}` : ''}</span>${['pending','in_transit'].includes(part.status) ? `<button data-action="arrival-part" data-client="${finance.client.id}" data-part="${part.id}">Registrar llegada</button>` : ''}</div>`).join('');
-    return `<article class="client-card ${finance.client.is_closed ? 'completed' : ''}" data-status="${status.key}"><div class="client-person"><span class="client-avatar">${escapeHTML(initials(finance.client.name))}</span><div><strong>${escapeHTML(finance.client.name)}</strong><small>${finance.captures.length} captura(s) · ${escapeHTML(finance.client.phone || 'Sin teléfono')}</small></div></div><div class="client-status"><span class="pill ${status.cls}">${escapeHTML(status.label)}</span><small class="pricing-state">${finance.pricing.review?"Revisar precio acordado":finance.pricing.confirmed?"Precio confirmado":"Precio sin confirmar"}</small></div><div class="money-column"><span>Productos</span><strong>${money(finance.adjustedProducts)}</strong></div><div class="money-column"><span>Abonado</span><strong>${money(finance.paid)}</strong></div><div class="money-column"><span>Saldo</span>${creditOrDue}</div><div class="client-actions">${clientAction(finance)}${management.button('clients',finance.client.id,'edit','Editar')}${management.button('clients',finance.client.id,'history','Historial')}${management.button('clients',finance.client.id,'delete','Eliminar')}<button data-action="detail" data-client="${finance.client.id}">Ver detalle</button><button data-action="price" data-client="${finance.client.id}">${finance.pricing.confirmed?"Revisar precio confirmado":"Confirmar precio final"}</button></div>${parts ? `<div class="parts-strip">${parts}</div>` : ''}</article>`;
+    return `<article class="client-card ${finance.client.is_closed ? 'completed' : ''}" data-client-card="${finance.client.id}" data-status="${status.key}"><div class="client-person"><span class="client-avatar">${escapeHTML(initials(finance.client.name))}</span><div><strong>${escapeHTML(finance.client.name)}</strong><small>${finance.captures.length} captura(s) · ${escapeHTML(finance.client.phone || 'Sin teléfono')}</small></div></div><div class="client-status"><span class="pill ${status.cls}">${escapeHTML(status.label)}</span><small class="pricing-state">${finance.pricing.review?"Revisar precio acordado":finance.pricing.confirmed?"Precio confirmado":"Precio sin confirmar"}</small></div><div class="money-column"><span>Productos</span><strong>${money(finance.adjustedProducts)}</strong></div><div class="money-column"><span>Abonado</span><strong>${money(finance.paid)}</strong></div><div class="money-column"><span>Saldo</span>${creditOrDue}</div><div class="client-actions">${tools.card(finance)}${clientAction(finance)}${management.button('clients',finance.client.id,'edit','Editar')}${management.button('clients',finance.client.id,'history','Historial')}${management.button('clients',finance.client.id,'delete','Eliminar')}<button data-action="detail" data-client="${finance.client.id}">Ver detalle</button><button data-action="price" data-client="${finance.client.id}">${finance.pricing.confirmed?"Revisar precio confirmado":"Confirmar precio final"}</button></div>${parts ? `<div class="parts-strip">${parts}</div>` : ''}</article>`;
   }).join('');
 }
 
@@ -189,6 +193,7 @@ function renderDashboard() {
   const pounds = finances.reduce((sum, item) => sum + item.poundCharge, 0);
   const productProfit = products - costs;
   const summary = financialSummary(finances,state.data.purchases);
+  tools.renderTotals();
   $('#closureManagement').innerHTML = management.button('order_closures',closure.id,'edit','Editar cierre') + management.button('order_closures',closure.id,'delete','Eliminar terminado y liberar espacio');
   $('#topTitle').textContent = closure.title;
   $('#closureTitle').textContent = closure.title;
@@ -370,7 +375,7 @@ $('#clientCaptures').addEventListener('change', () => {
 $('#clientForm').addEventListener('submit', async event => {
   event.preventDefault();
   if (event.target.dataset.saving) return;
-  const duplicate = state.data.clients.find(client => client.name.trim().toLocaleLowerCase() === $('#clientName').value.trim().toLocaleLowerCase());
+  const duplicate = state.data.clients.find(client => normalize(client.name)===normalize($('#clientName').value)||(normalize($('#clientPhone').value)&&normalize(client.phone)===normalize($('#clientPhone').value)));
   if (duplicate && !confirm('Ya existe una persona con este nombre en el cierre. ¿Quieres crear otra de todas formas?')) return;
   event.target.dataset.saving = 'true';
   const submit = event.target.querySelector('[type=submit]');
@@ -410,7 +415,7 @@ function openPayment(clientId) {
   $('#paymentSuggestionLabel').textContent = firstPayment ? 'Anticipo mínimo 50 %' : 'Saldo pendiente';
   $('#paymentSuggested').textContent = money(suggested);
   $('#paymentAmount').value = suggested.toFixed(2);
-  $('#paymentNote').value = '';
+  $('#paymentNote').value = '';$('#paymentMethod').value='transfer';$('#paymentBank').value='pichincha';$('#paymentBankLabel').hidden=false;$('#paymentDate').value=today();
   showDialog('#paymentDialog');
 }
 
@@ -439,16 +444,22 @@ $('#paymentForm').addEventListener('submit', async event => {
   const before = clientFinance(client);
   const amount = number($('#paymentAmount').value);
   const type = !before.payments.length && client.payment_mode!=='on_delivery' && !before.totalWeight && !before.pricing.confirmed ? 'deposit' : 'payment';
+  if(event.target.dataset.saving)return;
+  const details={payment_method:$('#paymentMethod').value,bank:$('#paymentMethod').value==='transfer'?$('#paymentBank').value:null,payment_date:$('#paymentDate').value};
+  if(!details.payment_date)return toast('Selecciona la fecha del pago.');
+  if(before.payments.some(p=>paymentDay(p)===details.payment_date&&Number(p.amount)===amount&&!['refund','correction'].includes(p.payment_type))&&!confirm('Ya hay un pago con este monto y fecha. ¿Registrar otro de todas formas?'))return;
+  event.target.dataset.saving='true';
   try {
-    await run(() => addPayment(client.id, amount, type, $('#paymentNote').value.trim()), 'Pago registrado.');
+    await run(() => addPayment(client.id, amount, type, $('#paymentNote').value.trim(),details), 'Pago registrado.');
     closeDialog('#paymentDialog');
     await refreshSelected();
     const after = clientFinance(getClient(client.id));
     state.activeClient = after.client;
-    $('#paymentMessage').textContent = paymentMessage(after, amount);
+    $('#messageDialog h2').textContent='Pago registrado';$('#paymentMessage').textContent = paymentMessage(after, amount)+'\n'+details.payment_date+' · '+methodText(details);
     showDialog('#messageDialog');
-  } catch {}
+  } catch {} finally{delete event.target.dataset.saving;}
 });
+$('#paymentMethod').addEventListener('change',()=>{$('#paymentBankLabel').hidden=$('#paymentMethod').value==='cash';});
 
 $('#copyMessageBtn').addEventListener('click', async () => {
   await navigator.clipboard.writeText($('#paymentMessage').textContent);
@@ -575,6 +586,7 @@ function updatePricingPreview() {
   $('#priceBalance').textContent=(balance<0?'A favor: ':'Por pagar: ')+money(Math.abs(balance));
   $('#pricePaid').textContent=money(finance.paid);
   const policy=finance.pricing.policy, minimum=Math.min(policy.minimum,freight);
+  $('#priceMaximumPreview').textContent=$('#priceShowMaximum').checked?'Cobro máximo por libras: '+money(policy.maximum):'';
   const text=minimumText({show_minimum:true,minimum_charge:minimum,minimum_weight:minimum===policy.minimum&&policy.rate>0?moneyRound(minimum/policy.rate):null});
   $('#priceMinimumPreview').textContent=$('#priceShowMinimum').checked?text||'Sin cobro mínimo que mostrar.':'Esta aclaración no aparecerá en el comprobante.';
 }
@@ -586,7 +598,7 @@ function openPricing(id) {
   $('#pricePounds').value=finance.pricing.pounds.toFixed(2);
   $('#priceInterestMode').value=client.interest_mode||'none';
   $('#priceInterestValue').value=number(client.interest_value).toFixed(2);
-  $('#priceShowMinimum').checked=Boolean(client.price_snapshot?.show_minimum);
+  $('#priceShowMinimum').checked=Boolean(client.price_snapshot?.show_minimum);$('#priceShowMaximum').checked=Boolean(client.price_snapshot?.show_maximum);
   $('#priceSuggested').textContent='Peso actual: '+finance.totalWeight.toFixed(2)+' lb. Según la tarifa guardada: '+money(finance.pricing.draftPounds)+'. Puedes escribir el importe acordado para esta persona.';
   $('#priceReviewNote').textContent=finance.pricing.review?'Revisa el cobro acordado. Los registros anteriores no guardaban descuentos especiales; si ya cobraste otro importe, escríbelo en «Cobro total por libras».':finance.pricing.confirmed?'Este precio está confirmado. Solo cambiará si guardas una nueva confirmación. Los pagos se siguen descontando normalmente.':'Confirma los importes que vas a cobrar. No tendrás que cambiar la configuración general para hacer una excepción.';
   $('#priceUseSuggested').onclick=()=>{$('#pricePounds').value=finance.pricing.draftPounds.toFixed(2);updatePricingPreview();};
@@ -601,7 +613,7 @@ $('#priceForm').addEventListener('submit',async event=>{
   if(!Number.isFinite(pounds)||pounds<0||!Number.isFinite(value)||value<0){$('#priceError').textContent='Usa valores válidos mayores o iguales a cero.';return;}
   pricingBusy=true;$('#priceSaveBtn').disabled=true;
   try {
-    await run(()=>confirmPrice(pricingClientId,{pounds,mode,interest:mode==='none'?0:value,showMinimum:$('#priceShowMinimum').checked,revision:pricingRevision}),'Precio final confirmado.');
+    await run(()=>confirmPrice(pricingClientId,{pounds,mode,interest:mode==='none'?0:value,showMinimum:$('#priceShowMinimum').checked,showMaximum:$('#priceShowMaximum').checked,revision:pricingRevision}),'Precio final confirmado.');
     closeDialog('#priceDialog');await refreshSelected();await openDetail(pricingClientId);
   } catch(error){$('#priceError').textContent=error.message;if(!$('#priceDialog').open)toast(error.message);}
   finally{pricingBusy=false;$('#priceSaveBtn').disabled=false;}
@@ -626,7 +638,8 @@ async function openDetail(clientId) {
     statusText: status.label,
     adjustedProducts: finance.adjustedProducts,
     interest: finance.interest,
-    minimumNote: minimumText(finance.pricing.snapshot),
+    minimumNote: [minimumText(finance.pricing.snapshot),maximumText(finance.pricing.snapshot)].filter(Boolean).join(' · '),
+    paymentLines:finance.payments.map(p=>paymentDay(p)+' · '+methodText(p)+' · '+(p.payment_type==='refund'?'Devolución':p.payment_type==='correction'?'Corrección a favor':'Abono')+' '+money(p.amount)),
     paid: finance.paid,
     totalWeight: finance.totalWeight,
     poundCharge: finance.poundCharge,
@@ -716,6 +729,8 @@ $('#closureWorkspace').addEventListener('click', async event => {
     openPurchaseDialog();
     if(client) await visual.open(client,'purchase').catch(e=>toast(e.message));
   }
+  if(action==='delivery-products')await visual.open(client,'delivery').catch(e=>toast(e.message));
+  if(action==='collect')tools.collect(client);
   if (action === 'arrival-products') await visual.open(client,'arrival').catch(e=>toast(e.message));
   if (action === 'visual') await visual.open(client).catch(e=>toast(e.message));
   if (action === 'price') openPricing(client);
@@ -724,6 +739,7 @@ $('#closureWorkspace').addEventListener('click', async event => {
   if (action === 'weight') openWeight(client);
   if (action === 'detail') await run(() => openDetail(client), null).catch(() => {});
   if (action === 'close-client') {
+    if(deliverySummary(getClient(client),state.data.parts).pending>0)return toast('Hay productos recibidos que faltan entregar al cliente.');
     await run(() => setClientClosed(client, true), 'Cliente finalizado.').catch(() => {});
     await refreshSelected();
   }

@@ -1,5 +1,5 @@
 import { createClient as createSupabaseClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
-import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js?v=20261205-control';
 
 const isPlaceholder = value => !value || value.includes('PEGA_AQUI');
 export const isConfigured = () => !isPlaceholder(SUPABASE_URL) && !isPlaceholder(SUPABASE_PUBLISHABLE_KEY);
@@ -129,12 +129,13 @@ export async function addCaptures(clientId, files = []) {
   }
 }
 
-export async function addPayment(clientId, amount, paymentType, note = '') {
+export async function addPayment(clientId, amount, paymentType, note = '', details = {}) {
   const { data, error } = await db().from('payments').insert({
     client_id: clientId,
     amount,
     payment_type: paymentType,
-    note: note || null
+    note: note || null,
+    ...details
   }).select().single();
   fail(error);
   return data;
@@ -267,7 +268,7 @@ const editableFields = {
   clients: ['payment_mode','interest_mode','interest_value','product_quantity','pending_products','name','phone','products_total','estimated_weight','notes','is_closed'],
   order_closures: ['title','announced_date','status','notes'],
   purchases: ['purchase_date','account_label','real_cost','notes'],
-  payments: ['amount','payment_type','note'],
+  payments: ['amount','payment_type','note','payment_method','bank','payment_date'],
   weight_entries: ['weight_lbs','delivery_type','pending_reason','note'],
   purchase_parts: ['assigned_value','result','status','missing_note','arrived_at'],
   incidents: ['incident_type','description','deduction'],
@@ -346,6 +347,8 @@ export async function deleteRecord(table, id) {
 }
 
 export async function confirmPrice(id,values) {
-  const {data,error}=await db().rpc('yori_confirm_price',{p_client:id,p_pounds:values.pounds,p_mode:values.mode,p_interest:values.interest,p_show_minimum:values.showMinimum,p_revision:values.revision});
+  const {data,error}=await db().rpc('yori_confirm_price_v2',{p_client:id,p_pounds:values.pounds,p_mode:values.mode,p_interest:values.interest,p_show_minimum:values.showMinimum,p_show_maximum:values.showMaximum,p_revision:values.revision});
   fail(error);return data;
 }
+
+export async function listClientDirectory(){const {data,error}=await db().from('clients').select('id,name,phone,closure_id');fail(error);return data||[];}
