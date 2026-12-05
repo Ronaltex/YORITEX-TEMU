@@ -112,7 +112,7 @@ function statusFor(finance) {
   }
   if (finance.parts.length && !finance.totalWeight) return { key: 'attention', label: 'Todo recibido · Falta pesar', cls: 'green' };
   if (finance.totalWeight && finance.due > .009) return { key: 'attention', label: 'Detalle listo · Por cobrar', cls: 'blue' };
-  if (finance.totalWeight && finance.due <= .009) return { key: 'completed', label: 'Pagado · Listo para cerrar', cls: 'green' };
+  if (finance.totalWeight && finance.due <= .009) return deliverySummary(finance.client,state.data.parts).pending>0?{key:'attention',label:'Pagado · Falta entregar al cliente',cls:'blue'}:{ key: 'completed', label: 'Pagado · Listo para cerrar', cls: 'green' };
   if (!finance.payments.length && finance.client.payment_mode !== 'on_delivery') return {key:'attention',label:'Anticipo pendiente (no bloquea el pedido)',cls:'orange'};
   return {key:'all',label:finance.client.payment_mode==='on_delivery'?'Paga al recibir · Pendiente de compra':'Anticipo registrado · Falta comprar',cls:'blue'};
 }
